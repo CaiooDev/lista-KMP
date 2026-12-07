@@ -1,5 +1,8 @@
-"""Ponto de entrada do motor de busca KMP."""
+# uso: python busca.py add <url> | list | search "<padrao>" --algorithm kmp|naive
+
+import sys
 
 from motor.cli import main
 
-print("ok")
+if __name__ == "__main__":
+    sys.exit(main())

@@ -3,3 +3,4 @@ dados/
 __pycache__/
 .idea/
 *.iml
+.pytest_cache/

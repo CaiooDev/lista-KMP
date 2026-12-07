@@ -3,3 +3,9 @@ name = "kmp"
 version = "0.1.0"
 requires-python = ">=3.15"
 dependencies = []
+
+[tool.pytest.ini_options]
+# Só os testes do projeto: nunca coletar (nem executar) código dos
+# repositórios clonados em dados/.
+testpaths = ["tests"]
+norecursedirs = ["dados", ".venv", ".git", "experimentos", "relatorio"]

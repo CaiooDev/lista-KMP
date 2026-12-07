@@ -24,12 +24,11 @@ class Contador:
 
 
 class PadraoInvalido(ValueError):
-    """Padrão recusado pelo contrato da busca (vazio ou com quebra de linha)."""
+    pass
 
 
 def validar_padrao(padrao: str) -> None:
-    # Validação de entrada, fora do algoritmo: estas comparações não entram
-    # na contagem do Contador.
+    # nao conta como comparacao do algoritmo
     if len(padrao) == 0:
         raise PadraoInvalido("O padrão não pode ser vazio.")
     for c in padrao:
@@ -63,21 +62,20 @@ class KMP:
     nome = "kmp"
 
     def preprocessar(self, padrao: str) -> PadraoPreparado:
-        # tabela[i] = tamanho do maior prefixo próprio de padrao[:i + 1]
-        # que também é sufixo dele (função de falha).
+        # tabela[i] = maior prefixo que tambem e sufixo de padrao[:i + 1]
         validar_padrao(padrao)
         contador = Contador()
         m = len(padrao)
         tabela = [0] * m
-        k = 0  # tamanho do prefixo que está procurando no momento
-        i = 1  # diferente
+        k = 0
+        i = 1
         while i < m:
             if contador.igual(padrao[i], padrao[k]):
                 k += 1
                 tabela[i] = k
                 i += 1
             elif k > 0:
-                # Não achou: voltA para o próximo prefixo menor, sem avançar i.
+                # volta pro prefixo menor
                 k = tabela[k - 1]
             else:
                 tabela[i] = 0
@@ -91,20 +89,31 @@ class KMP:
         padrao = preparado.padrao
         tabela = preparado.tabela
         m = len(padrao)
-        i = 0  # posição no texto (nunca volta)
-        j = 0  # posição no padrão
+        if m > n:
+            return ResultadoBusca(posicoes, 0)
+        i = 0  # texto, nunca volta
+        j = 0  # padrao
         while i < n:
             if contador.igual(texto[i], padrao[j]):
                 i += 1
                 j += 1
                 if j == m:
                     posicoes.append(i - m)
-                    # Continua a partir do maior prefixo que já está casado.
                     j = tabela[j - 1]
             elif j > 0:
-                # Não bateu usa a tabela para não comparar de novo
+                # usa a tabela pra nao repetir comparacao
                 j = tabela[j - 1]
             else:
                 i += 1
         return ResultadoBusca(posicoes, contador.total)
 
+
+# nome usado no --algorithm
+ALGORITMOS = {Ingenuo.nome: Ingenuo, KMP.nome: KMP}
+
+
+def obter_algoritmo(nome: str):
+    if nome not in ALGORITMOS:
+        opcoes = ", ".join(ALGORITMOS)
+        raise ValueError(f"Algoritmo desconhecido: {nome}. Opções: {opcoes}.")
+    return ALGORITMOS[nome]()

@@ -8,6 +8,8 @@ from pathlib import Path
 
 class UrlInvalida(ValueError):
     pass
+
+
 GITHUB = "https://github.com/"
 
 
@@ -17,24 +19,23 @@ def extrair_id(url: str) -> str:
     url = url.rstrip("/")
     url = url.removesuffix(".git")
 
-    # Conferir o GitHub.
+    # tem que ser do github
     if not url.startswith(GITHUB):
         raise UrlInvalida(f"Não é uma URL do GitHub: {url}")
 
-    # 3. Ficar só com o que vem depois do endereço ("dono/nome").
+    # fica so dono/nome
     resto = url.removeprefix(GITHUB)
 
-    # 4. Quebrar em pedaços pela barra.
     partes = resto.split("/")
 
-    # 5. Precisa ter exatamente 2 pedaços, e nenhum vazio.
+    # precisa ter dono e nome
     if len(partes) != 2 or partes[0] == "" or partes[1] == "":
         raise UrlInvalida(f"URL deve ter o formato {GITHUB}dono/nome: {url}")
 
-    # 6. Devolver "dono/nome".
     dono = partes[0]
     nome = partes[1]
     return f"{dono}/{nome}"
+
 
 DADOS = Path(__file__).resolve().parent.parent / "dados"
 REPOS = DADOS / "repos"
@@ -46,50 +47,70 @@ class ErroClone(Exception):
 
 
 def _apagar_forcado(funcao, caminho, _erro):
-    # Tira o "somente leitura" (o git usa no Windows) e tenta apagar de novo.
+    # no windows o git deixa arquivo somente leitura
     os.chmod(caminho, stat.S_IWRITE)
     funcao(caminho)
 
 
+def _git(args: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess:
+    # roda o git sem pedir senha
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
+    try:
+        return subprocess.run(
+            ["git", *args], capture_output=True, encoding="utf-8",
+            errors="replace", cwd=cwd, env=env,
+        )
+    except FileNotFoundError:
+        raise ErroClone("O git não foi encontrado. Instale o git e tente de novo.")
+
+
+def _remover_se_vazia(pasta: Path) -> None:
+    try:
+        pasta.rmdir()
+    except OSError:
+        pass
+
+
 def clonar(id_repo: str) -> str:
-    # Clona o repositório e devolve o hash do commit baixado.
+    # clona e devolve o commit
     url = GITHUB + id_repo
     pasta = REPOS / id_repo
 
-    # Se a pasta já existe, não clona nem apaga nada: ela não é desta chamada.
+    # pasta ja existe, nao mexe nela
     if pasta.exists():
-        raise ErroClone(f"A pasta de {id_repo} já existe: {pasta}")
+        raise ErroClone(
+            f"A pasta de {id_repo} já existe ({pasta}), mas o repositório não "
+            f"está no cadastro. Apague a pasta e tente de novo."
+        )
 
-    # Rodar: git clone
-    r = subprocess.run(
-        ["git", "clone", "--depth", "1", url, str(pasta)],
-        capture_output=True, text=True,
-    )
+    pasta.parent.mkdir(parents=True, exist_ok=True)
+    r = _git(["clone", "--depth", "1", url, str(pasta)])
 
-    # Se falhar: apagar o que sobrou e avisar com a mensagem do git.
+    # deu erro, apaga o que sobrou
     if r.returncode != 0:
         if pasta.exists():
             shutil.rmtree(pasta, onexc=_apagar_forcado)
+        _remover_se_vazia(pasta.parent)
         raise ErroClone(f"Falha ao clonar {id_repo}: {r.stderr.strip()}")
 
     # acha o commit
-    r = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        capture_output=True, text=True, cwd=pasta,
-    )
+    r = _git(["rev-parse", "HEAD"], cwd=pasta)
+    if r.returncode != 0:
+        shutil.rmtree(pasta, onexc=_apagar_forcado)
+        raise ErroClone(f"Clone de {id_repo} sem commit legível: {r.stderr.strip()}")
     return r.stdout.strip()
+
 
 class ErroCadastro(Exception):
     pass
 
 
 def carregar_cadastro() -> list[dict]:
-    # Se o arquivo não existe, não há nada cadastrado.
+    # sem arquivo = cadastro vazio
     if not CADASTRO.exists():
         return []
 
-    # Ler o texto e converter para lista.
-    #    Se o JSON estiver quebrado avisar
+    # json quebrado da erro
     texto = CADASTRO.read_text(encoding="utf-8")
     try:
         return json.loads(texto)
@@ -98,16 +119,15 @@ def carregar_cadastro() -> list[dict]:
 
 
 def salvar_cadastro(repos: list[dict]) -> None:
-    # Garantir que a pasta dados/ existe.
     DADOS.mkdir(parents=True, exist_ok=True)
 
-    # Converter a lista em texto.
     texto = json.dumps(repos, indent=2, ensure_ascii=False)
 
-    # Gravar no temporário e depois trocar pelo original.
+    # grava no tmp e troca, pra nao corromper
     tmp = CADASTRO.with_suffix(".json.tmp")
     tmp.write_text(texto, encoding="utf-8")
     os.replace(tmp, CADASTRO)
+
 
 class RepoJaCadastrado(Exception):
     pass
@@ -118,25 +138,34 @@ def adicionar(url: str) -> dict:
 
     repos = carregar_cadastro()
 
+    # ja cadastrado? (sem diferenciar maiuscula)
     for repo in repos:
-        if repo["id"] == id_repo:
-            raise RepoJaCadastrado(f"{id_repo} já está cadastrado.")
+        if repo["id"].lower() == id_repo.lower():
+            raise RepoJaCadastrado(f"{repo['id']} já está cadastrado.")
 
-    # Clonar
     commit = clonar(id_repo)
 
-    # 5. Montar o registro do repositório.
     novo = {
         "id": id_repo,
         "url": GITHUB + id_repo,
         "commit": commit,
     }
 
-    # 6. Acrescentar na lista e salvar.
     repos.append(novo)
-    salvar_cadastro(repos)
+    try:
+        salvar_cadastro(repos)
+    except OSError:
+        # nao salvou, desfaz o clone
+        pasta = pasta_do_repo(id_repo)
+        if pasta.exists():
+            shutil.rmtree(pasta, onexc=_apagar_forcado)
+        raise
     return novo
 
 
 def listar() -> list[dict]:
     return carregar_cadastro()
+
+
+def pasta_do_repo(id_repo: str) -> Path:
+    return REPOS / id_repo
